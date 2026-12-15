@@ -170,26 +170,71 @@ class AdminController extends Controller
         ));
     }
 
-    /** Descarga la plantilla CSV (correo; documento; nombre) para cargar inscritos. */
-    public function plantillaRegistrantes()
+    /** Descarga la plantilla como Excel .xlsx EDITABLE (1 columna: correo). CSV solo como respaldo. */
+    public function plantillaRegistrantes(Request $request)
     {
-        $sep = ';'; // ';' abre en columnas en Excel en español
-        // Solo se exige el CORREO. El importador sigue aceptando columnas extra (documento/nombre)
-        // si alguien las añade, pero la plantilla oficial lleva únicamente el correo.
-        $filas = [
-            ['correo'],
-            ['ejemplo1@correo.com'],
-            ['ejemplo2@correo.com'],
-        ];
-        $csv = "\xEF\xBB\xBF"; // BOM UTF-8 para que Excel muestre bien las tildes
-        foreach ($filas as $f) {
-            $csv .= implode($sep, array_map(fn ($c) => '"' . str_replace('"', '""', $c) . '"', $f)) . "\r\n";
+        // Solo se exige el CORREO (1ª columna). El importador acepta columnas extra (documento/nombre).
+        $valores = ['correo', 'ejemplo1@correo.com', 'ejemplo2@correo.com'];
+
+        // Respaldo CSV si el servidor no tuviera ZipArchive, o si piden ?formato=csv.
+        if ($request->query('formato') === 'csv' || ! class_exists('ZipArchive')) {
+            $csv = "\xEF\xBB\xBF"; // BOM UTF-8 (tildes OK en Excel)
+            foreach ($valores as $v) { $csv .= '"' . str_replace('"', '""', $v) . "\"\r\n"; }
+            return response($csv, 200, [
+                'Content-Type'        => 'text/csv; charset=UTF-8',
+                'Content-Disposition' => 'attachment; filename="plantilla_inscritos_lpaction.csv"',
+            ]);
         }
 
-        return response($csv, 200, [
-            'Content-Type'        => 'text/csv; charset=UTF-8',
-            'Content-Disposition' => 'attachment; filename="plantilla_inscritos_lpaction.csv"',
-        ]);
+        // Excel .xlsx real (editable), armado a mano SIN librerías.
+        $tmp = tempnam(sys_get_temp_dir(), 'lpa');
+        $zip = new \ZipArchive();
+        $zip->open($tmp, \ZipArchive::OVERWRITE);
+
+        $zip->addFromString('[Content_Types].xml',
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            . '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+            . '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+            . '<Default Extension="xml" ContentType="application/xml"/>'
+            . '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+            . '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+            . '</Types>');
+
+        $zip->addFromString('_rels/.rels',
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            . '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            . '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+            . '</Relationships>');
+
+        $zip->addFromString('xl/workbook.xml',
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            . '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+            . '<sheets><sheet name="Inscritos" sheetId="1" r:id="rId1"/></sheets>'
+            . '</workbook>');
+
+        $zip->addFromString('xl/_rels/workbook.xml.rels',
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            . '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            . '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
+            . '</Relationships>');
+
+        $filasXml = '';
+        foreach ($valores as $i => $v) {
+            $r = $i + 1;
+            $txt = htmlspecialchars($v, ENT_QUOTES | ENT_XML1, 'UTF-8');
+            $filasXml .= '<row r="' . $r . '"><c r="A' . $r . '" t="inlineStr"><is><t xml:space="preserve">' . $txt . '</t></is></c></row>';
+        }
+        $zip->addFromString('xl/worksheets/sheet1.xml',
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            . '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            . '<sheetData>' . $filasXml . '</sheetData>'
+            . '</worksheet>');
+
+        $zip->close();
+
+        return response()->download($tmp, 'plantilla_inscritos_lpaction.xlsx', [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        ])->deleteFileAfterSend(true);
     }
 
     /** Carga inscritos autorizados desde un Excel (.xlsx) o CSV (correo + documento + nombre opcionales). */
