@@ -192,50 +192,49 @@ class AdminController extends Controller
         ]);
     }
 
-    /** Carga inscritos autorizados desde un CSV (correo + documento opcional + nombre opcional). */
+    /** Carga inscritos autorizados desde un Excel (.xlsx) o CSV (correo + documento + nombre opcionales). */
     public function importarRegistrantes(Request $request)
     {
         $request->validate(
             ['archivo' => ['required', 'file', 'max:5120']],
             [
-                'archivo.required' => 'Selecciona un archivo CSV.',
+                'archivo.required' => 'Selecciona un archivo Excel (.xlsx) o CSV.',
                 'archivo.file'     => 'El archivo no es válido.',
                 'archivo.max'      => 'El archivo no puede superar 5 MB.',
             ]
         );
 
-        $ext = strtolower($request->file('archivo')->getClientOriginalExtension());
-        if (! in_array($ext, ['csv', 'txt'], true)) {
-            return back()->with('error', 'El archivo debe ser CSV. En Excel usa «Guardar como → CSV UTF-8».');
+        $ext  = strtolower($request->file('archivo')->getClientOriginalExtension());
+        $path = $request->file('archivo')->getRealPath();
+
+        // Se aceptan Excel modernos (.xlsx) y CSV/TXT. Ambos se convierten a "filas" = [correo, doc, nombre].
+        if ($ext === 'xlsx') {
+            if (! class_exists('ZipArchive')) {
+                return back()->with('error', 'El servidor no puede leer .xlsx. Guarda el archivo como CSV y súbelo.');
+            }
+            $filas = $this->filasDesdeXlsx($path);
+        } elseif (in_array($ext, ['csv', 'txt'], true)) {
+            $raw = file_get_contents($path);
+            if ($raw === false || trim($raw) === '') {
+                return back()->with('error', 'El archivo está vacío o no se pudo leer.');
+            }
+            $filas = $this->filasDesdeCsv($raw);
+        } else {
+            return back()->with('error', 'Sube un Excel (.xlsx) o un CSV. Si tu archivo es .xls (Excel antiguo), ábrelo y guárdalo como .xlsx o CSV.');
         }
 
-        $raw = file_get_contents($request->file('archivo')->getRealPath());
-        if ($raw === false || trim($raw) === '') {
-            return back()->with('error', 'El archivo está vacío o no se pudo leer.');
-        }
-
-        $raw    = preg_replace('/^\xEF\xBB\xBF/', '', $raw);   // quitar BOM
-        $lineas = preg_split('/\r\n|\r|\n/', $raw);
-
-        // Detectar el separador (coma, punto y coma o tabulador) por la primera línea con contenido.
-        $sep = ',';
-        foreach ($lineas as $l) {
-            if (trim($l) === '') continue;
-            $pc = substr_count($l, ';'); $co = substr_count($l, ','); $tb = substr_count($l, "\t");
-            $sep = ($pc >= $co && $pc >= $tb) ? ';' : (($tb > $co) ? "\t" : ',');
-            break;
+        if (empty($filas)) {
+            return back()->with('error', 'No se pudieron leer filas del archivo. Revisa que tenga datos (correo en la 1ª columna).');
         }
 
         $agregados = $actualizados = $invalidos = $duplicados = 0;
         $vistos    = [];
         $primera   = true;
 
-        foreach ($lineas as $linea) {
-            if (trim($linea) === '') continue;
-            $cols   = str_getcsv($linea, $sep);
-            $correo = Registrantes::normalizarEmail($cols[0] ?? '');
-            $doc    = Registrantes::normalizarDoc($cols[1] ?? '');
-            $nombre = trim((string) ($cols[2] ?? ''));
+        foreach ($filas as $f) {
+            $correo = Registrantes::normalizarEmail($f[0] ?? '');
+            $doc    = Registrantes::normalizarDoc($f[1] ?? '');
+            $nombre = trim((string) ($f[2] ?? ''));
 
             // La primera fila con contenido puede ser la cabecera (correo/email): si no es un correo
             // válido, se salta como encabezado; si lo es, se procesa como dato.
@@ -272,6 +271,106 @@ class AdminController extends Controller
             . ($invalidos ? ", {$invalidos} filas sin correo válido (ignoradas)" : '') . '.';
 
         return back()->with('status', $msg);
+    }
+
+    /** CSV → filas [correo, doc, nombre]. Detecta separador (, ; tab), quita BOM, tolera saltos Mac/Win. */
+    private function filasDesdeCsv(string $raw): array
+    {
+        $raw    = preg_replace('/^\xEF\xBB\xBF/', '', $raw);   // quitar BOM
+        $lineas = preg_split('/\r\n|\r|\n/', $raw);
+
+        $sep = ',';
+        foreach ($lineas as $l) {
+            if (trim($l) === '') continue;
+            $pc = substr_count($l, ';'); $co = substr_count($l, ','); $tb = substr_count($l, "\t");
+            $sep = ($pc >= $co && $pc >= $tb) ? ';' : (($tb > $co) ? "\t" : ',');
+            break;
+        }
+
+        $filas = [];
+        foreach ($lineas as $linea) {
+            if (trim($linea) === '') continue;
+            $c = str_getcsv($linea, $sep);
+            $filas[] = [$c[0] ?? '', $c[1] ?? '', $c[2] ?? ''];
+        }
+        return $filas;
+    }
+
+    /**
+     * Excel .xlsx → filas [correo, doc, nombre], SIN librerías externas.
+     * Un .xlsx es un ZIP de XML: se leen las cadenas compartidas y la 1ª hoja, mapeando
+     * cada celda por su COLUMNA real (A/B/C) porque Excel omite las celdas vacías.
+     */
+    private function filasDesdeXlsx(string $path): array
+    {
+        $zip = new \ZipArchive();
+        if ($zip->open($path) !== true) return [];
+
+        // Cadenas compartidas (las celdas de texto referencian un índice de esta tabla).
+        $shared = [];
+        $ss = $zip->getFromName('xl/sharedStrings.xml');
+        if ($ss !== false) {
+            $xml = @simplexml_load_string($ss);
+            if ($xml !== false) {
+                foreach ($xml->si as $si) {
+                    if (isset($si->t)) {
+                        $shared[] = (string) $si->t;
+                    } else {                       // texto con varios tramos <r><t>
+                        $t = '';
+                        foreach ($si->r as $r) { $t .= (string) $r->t; }
+                        $shared[] = $t;
+                    }
+                }
+            }
+        }
+
+        // Primera hoja (normalmente sheet1.xml; si no, la primera que exista).
+        $sheetName = 'xl/worksheets/sheet1.xml';
+        if ($zip->getFromName($sheetName) === false) {
+            for ($i = 0; $i < $zip->numFiles; $i++) {
+                $n = $zip->getNameIndex($i);
+                if (preg_match('#^xl/worksheets/sheet\d+\.xml$#', $n)) { $sheetName = $n; break; }
+            }
+        }
+        $sheet = $zip->getFromName($sheetName);
+        $zip->close();
+        if ($sheet === false) return [];
+
+        $xml = @simplexml_load_string($sheet);
+        if ($xml === false || ! isset($xml->sheetData)) return [];
+
+        $filas = [];
+        foreach ($xml->sheetData->row as $row) {
+            $celdas = ['', '', ''];
+            foreach ($row->c as $c) {
+                $ref = (string) $c['r'];                          // p.ej. "B2"
+                $idx = $this->letraAColumna(preg_replace('/[0-9]/', '', $ref)); // B -> 1
+                if ($idx === null || $idx > 2) continue;          // solo A, B, C
+                $t = (string) $c['t'];
+                if ($t === 's') {
+                    $celdas[$idx] = $shared[(int) $c->v] ?? '';
+                } elseif ($t === 'inlineStr') {
+                    $celdas[$idx] = isset($c->is->t) ? (string) $c->is->t : '';
+                } else {
+                    $celdas[$idx] = (string) $c->v;
+                }
+            }
+            if (trim($celdas[0] . $celdas[1] . $celdas[2]) === '') continue; // fila vacía
+            $filas[] = $celdas;
+        }
+        return $filas;
+    }
+
+    /** Letra(s) de columna Excel → índice 0-based (A→0, B→1, C→2, …). */
+    private function letraAColumna(string $letras): ?int
+    {
+        $letras = strtoupper(preg_replace('/[^A-Za-z]/', '', $letras));
+        if ($letras === '') return null;
+        $n = 0;
+        foreach (str_split($letras) as $ch) {
+            $n = $n * 26 + (ord($ch) - 64);   // A=1
+        }
+        return $n - 1;
     }
 
     /** Visor de la ENCUESTA de satisfacción: puntuación por dimensión + comentario de cada alumno. */

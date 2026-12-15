@@ -141,16 +141,15 @@
         <div>
           <div style="font-weight:700; margin-bottom:4px;">Cargar inscritos desde Excel</div>
           <div style="font-size:13px; color:#9aa4b2; max-width:52ch;">
-            Sube un CSV con una sola columna: el <b>correo</b> de cada inscrito.
-            Quedan autorizados a registrarse al instante (solo con su correo).
-            En Excel: «Guardar como → CSV UTF-8».
+            Sube un <b>Excel (.xlsx)</b> o CSV con una columna: el <b>correo</b> de cada inscrito
+            (en la primera columna). Quedan autorizados a registrarse al instante.
           </div>
         </div>
         <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
           <a class="btn btn-ghost" href="{{ route('admin.registrantes.plantilla') }}">Descargar plantilla</a>
           <form method="POST" action="{{ route('admin.registrantes.importar') }}" enctype="multipart/form-data" style="display:flex; gap:8px; align-items:center;">
             @csrf
-            <input type="file" name="archivo" accept=".csv,text/csv" required style="font-size:13px; color:#cbd5e1; max-width:230px;">
+            <input type="file" name="archivo" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required style="font-size:13px; color:#cbd5e1; max-width:230px;">
             <button class="btn btn-cyan" type="submit">Subir</button>
           </form>
         </div>
