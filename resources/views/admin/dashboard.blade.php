@@ -221,6 +221,7 @@
       <table>
         <thead>
           <tr>
+            <th class="center">Acciones</th>
             <th>Inscripción</th>
             <th>Alumno</th>
             <th>Especialidad</th>
@@ -237,7 +238,6 @@
             <th>Registro</th>
             <th class="center" title="Marcar como cuenta de prueba: no cuenta en las métricas ni en el informe">Test</th>
             <th class="center" title="Médico seleccionado: recibe el certificado ICOMEM/SEAFORMEC. Sin marcar, recibe el CASEC de la SEC.">Cert. ICOMEM</th>
-            <th class="center">Acciones</th>
           </tr>
         </thead>
         <tbody>
@@ -251,6 +251,19 @@
           @endphp
           @forelse ($items as $a)
             <tr class="{{ $a['is_test'] ? 'es-test' : ($a['registrado'] ? 'reg' : '') }}">
+              <td class="center col-acc" style="white-space:nowrap;">
+                <button type="button" class="btn-acc" title="Editar inscrito"
+                        onclick="editarInscrito(this)"
+                        data-email="{{ $a['email'] }}"
+                        data-doc="{{ $a['dni'] === '—' ? '' : $a['dni'] }}"
+                        data-nombre="{{ $a['nombre'] === '—' ? '' : $a['nombre'] }}">✏️</button>
+                <form method="POST" action="{{ route('admin.registrantes.eliminar') }}" style="display:inline"
+                      onsubmit="return confirm(@js($a['registrado'] ? '¿ELIMINAR la cuenta de '.$a['email'].' y su progreso? No se puede deshacer.' : '¿Quitar a '.$a['email'].' de la lista de inscritos?'))">
+                  @csrf
+                  <input type="hidden" name="email" value="{{ $a['email'] }}">
+                  <button type="submit" class="btn-acc btn-acc-del" title="Eliminar inscrito">🗑</button>
+                </form>
+              </td>
               <td>
                 @if ($a['is_test']) <span class="pill test">TEST</span>
                 @elseif ($a['registrado']) <span class="pill ok">✓ Registrado</span>
@@ -304,19 +317,6 @@
                            title="{{ $a['cert_icomem'] ? 'Certificado ICOMEM. Desmarcar → CASEC.' : 'Certificado CASEC. Marcar → ICOMEM/SEAFORMEC.' }}">
                   </form>
                 @else <span class="muted">—</span> @endif
-              </td>
-              <td class="center col-acc" style="white-space:nowrap;">
-                <button type="button" class="btn-acc" title="Editar inscrito"
-                        onclick="editarInscrito(this)"
-                        data-email="{{ $a['email'] }}"
-                        data-doc="{{ $a['dni'] === '—' ? '' : $a['dni'] }}"
-                        data-nombre="{{ $a['nombre'] === '—' ? '' : $a['nombre'] }}">✏️</button>
-                <form method="POST" action="{{ route('admin.registrantes.eliminar') }}" style="display:inline"
-                      onsubmit="return confirm(@js($a['registrado'] ? '¿ELIMINAR la cuenta de '.$a['email'].' y su progreso? No se puede deshacer.' : '¿Quitar a '.$a['email'].' de la lista de inscritos?'))">
-                  @csrf
-                  <input type="hidden" name="email" value="{{ $a['email'] }}">
-                  <button type="submit" class="btn-acc btn-acc-del" title="Eliminar inscrito">🗑</button>
-                </form>
               </td>
             </tr>
           @empty
