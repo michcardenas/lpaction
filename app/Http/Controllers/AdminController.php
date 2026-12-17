@@ -296,11 +296,13 @@ class AdminController extends Controller
             if ($fila->exists) {
                 $fila->document = $doc;
                 if ($nombre !== '') $fila->name = $nombre;
+                $fila->blocked  = false;        // re-subir un correo lo re-autoriza
                 $fila->save();
                 $actualizados++;
             } else {
                 $fila->document = $doc;
                 $fila->name     = $nombre !== '' ? $nombre : null;
+                $fila->blocked  = false;
                 $fila->save();
                 $agregados++;
             }
@@ -316,6 +318,137 @@ class AdminController extends Controller
             . ($invalidos ? ", {$invalidos} filas sin correo válido (ignoradas)" : '') . '.';
 
         return back()->with('status', $msg);
+    }
+
+    /** Añadir UN inscrito a mano desde /admin (correo + documento/nombre opcionales). */
+    public function agregarRegistrante(Request $request)
+    {
+        $data = $request->validate(
+            [
+                'correo'    => ['required', 'email:rfc', 'max:255'],
+                'documento' => ['nullable', 'string', 'max:50'],
+                'nombre'    => ['nullable', 'string', 'max:255'],
+            ],
+            [
+                'correo.required' => 'Escribe el correo del inscrito.',
+                'correo.email'    => 'Escribe un correo válido.',
+            ]
+        );
+
+        $email  = Registrantes::normalizarEmail($data['correo']);
+        $nombre = trim((string) ($data['nombre'] ?? ''));
+
+        $row = AuthorizedRegistrant::firstOrNew(['email' => $email]);
+        $row->document = Registrantes::normalizarDoc($data['documento'] ?? '');
+        if ($nombre !== '') $row->name = $nombre;
+        $row->blocked = false;
+        $row->save();
+
+        return back()->with('status', "Inscrito guardado: {$email}. Ya puede registrarse.");
+    }
+
+    /** Editar un inscrito (correo/documento/nombre) desde /admin, venga de donde venga. */
+    public function editarRegistrante(Request $request)
+    {
+        $data = $request->validate(
+            [
+                'email_original' => ['required', 'string', 'max:255'],
+                'correo'         => ['required', 'email:rfc', 'max:255'],
+                'documento'      => ['nullable', 'string', 'max:50'],
+                'nombre'         => ['nullable', 'string', 'max:255'],
+            ],
+            [
+                'correo.required' => 'El correo no puede quedar vacío.',
+                'correo.email'    => 'Escribe un correo válido.',
+            ]
+        );
+
+        $old    = Registrantes::normalizarEmail($data['email_original']);
+        $new    = Registrantes::normalizarEmail($data['correo']);
+        $doc    = Registrantes::normalizarDoc($data['documento'] ?? '');
+        $nombre = trim((string) ($data['nombre'] ?? ''));
+
+        $user = User::where('email', $old)->first();
+        if ($user && $user->is_admin) abort(404);
+
+        // Si cambia el correo y el nuevo ya lo usa OTRA cuenta registrada → bloquear.
+        if ($new !== $old && User::where('email', $new)->where('id', '!=', optional($user)->id)->exists()) {
+            return back()->with('error', "Ya existe una cuenta registrada con el correo {$new}.");
+        }
+
+        // 1) Capa de autorización: si cambió el correo, des-autorizar el viejo.
+        if ($new !== $old) {
+            $this->desautorizarCorreo($old);
+        }
+        $row = AuthorizedRegistrant::firstOrNew(['email' => $new]);
+        $row->document = $doc;
+        if ($nombre !== '') $row->name = $nombre;
+        $row->blocked = false;
+        $row->save();
+
+        // 2) Si tenía cuenta registrada, actualizarla también para que todo quede coherente.
+        if ($user) {
+            $user->email       = $new;
+            $user->document_id = $data['documento'] ?? $user->document_id;
+            if ($nombre !== '') { $user->name = $nombre; $user->last_name = ''; }
+            $user->save();
+        }
+
+        return back()->with('status', "Inscrito actualizado: {$new}.");
+    }
+
+    /** Eliminar un inscrito desde /admin: lo quita de la lista; si estaba registrado, borra su cuenta. */
+    public function eliminarRegistrante(Request $request)
+    {
+        $email = Registrantes::normalizarEmail($request->input('email'));
+        if ($email === '') {
+            return back()->with('error', 'No se indicó el correo a eliminar.');
+        }
+
+        $user = User::where('email', $email)->first();
+        if ($user && $user->is_admin) abort(404);
+
+        // Si estaba registrado, se borra la cuenta y su progreso.
+        $eraRegistrado = false;
+        if ($user) {
+            $user->progress()->delete();
+            $user->delete();
+            $eraRegistrado = true;
+        }
+
+        // Quitarlo de la lista de autorizados (BD y, si viene del config, con tapa).
+        $this->desautorizarCorreo($email);
+
+        $msg = $eraRegistrado
+            ? "Eliminado: se borró la cuenta de {$email} y se quitó de la lista de inscritos."
+            : "Eliminado: {$email} ya no está en la lista de inscritos.";
+
+        return back()->with('status', $msg);
+    }
+
+    /** Deja un correo como NO autorizado: borra su fila positiva en BD y, si está en el config, lo tapa. */
+    private function desautorizarCorreo(string $email): void
+    {
+        $email = Registrantes::normalizarEmail($email);
+        AuthorizedRegistrant::where('email', $email)->delete();
+
+        if ($this->correoEnConfig($email)) {
+            $tapa = new AuthorizedRegistrant();
+            $tapa->email    = $email;
+            $tapa->document = '';
+            $tapa->blocked  = true;
+            $tapa->save();
+        }
+    }
+
+    /** ¿El correo está en la lista fija del config/registrantes.php? (comparación normalizada). */
+    private function correoEnConfig(string $email): bool
+    {
+        $email = Registrantes::normalizarEmail($email);
+        foreach ((array) config('registrantes.autorizados', []) as $e => $d) {
+            if (Registrantes::normalizarEmail($e) === $email) return true;
+        }
+        return false;
     }
 
     /** CSV → filas [correo, doc, nombre]. Detecta separador (, ; tab), quita BOM, tolera saltos Mac/Win. */

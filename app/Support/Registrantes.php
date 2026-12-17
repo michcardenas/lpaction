@@ -39,7 +39,12 @@ class Registrantes
             $map[self::normalizarEmail($email)] = self::normalizarDoc($doc);
         }
         foreach (self::deBaseDeDatos() as $r) {
-            $map[self::normalizarEmail($r->email)] = self::normalizarDoc($r->document);
+            $email = self::normalizarEmail($r->email);
+            if (! empty($r->blocked)) {
+                unset($map[$email]);                 // tapado desde /admin
+            } else {
+                $map[$email] = self::normalizarDoc($r->document);
+            }
         }
         return $map;
     }
@@ -49,6 +54,7 @@ class Registrantes
     {
         $map = [];
         foreach (self::deBaseDeDatos() as $r) {
+            if (! empty($r->blocked)) continue;
             $n = trim((string) $r->name);
             if ($n !== '') {
                 $map[self::normalizarEmail($r->email)] = $n;

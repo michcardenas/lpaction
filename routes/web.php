@@ -40,6 +40,9 @@ Route::middleware('auth')->group(function () {
     Route::post('/admin/alumno/{user}/desregistrar', [AdminController::class, 'desregistrar'])->middleware('admin')->name('admin.desregistrar');
     Route::get('/admin/registrantes/plantilla', [AdminController::class, 'plantillaRegistrantes'])->middleware('admin')->name('admin.registrantes.plantilla');
     Route::post('/admin/registrantes/importar', [AdminController::class, 'importarRegistrantes'])->middleware('admin')->name('admin.registrantes.importar');
+    Route::post('/admin/registrantes/agregar', [AdminController::class, 'agregarRegistrante'])->middleware('admin')->name('admin.registrantes.agregar');
+    Route::post('/admin/registrantes/editar', [AdminController::class, 'editarRegistrante'])->middleware('admin')->name('admin.registrantes.editar');
+    Route::post('/admin/registrantes/eliminar', [AdminController::class, 'eliminarRegistrante'])->middleware('admin')->name('admin.registrantes.eliminar');
     Route::get('/admin/informe', [AdminController::class, 'informe'])->middleware('admin')->name('admin.informe');
     Route::get('/admin/informe-dinamico', [AdminController::class, 'informeDinamico'])->middleware('admin')->name('admin.informe.dinamico');
     Route::get('/admin/encuestas', [AdminController::class, 'encuestas'])->middleware('admin')->name('admin.encuestas');

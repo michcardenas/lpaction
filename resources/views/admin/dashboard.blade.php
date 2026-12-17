@@ -214,6 +214,7 @@
           <button type="submit">Buscar</button>
           @if ($q !== '')<a class="clear" href="{{ route('admin', ['tab' => $tab]) }}">Limpiar</a>@endif
         </form>
+        <button type="button" class="btn btn-cyan" onclick="agregarInscrito()">+ Añadir inscrito</button>
       </div>
     </div>
     <div class="panel scroll-x">
@@ -236,6 +237,7 @@
             <th>Registro</th>
             <th class="center" title="Marcar como cuenta de prueba: no cuenta en las métricas ni en el informe">Test</th>
             <th class="center" title="Médico seleccionado: recibe el certificado ICOMEM/SEAFORMEC. Sin marcar, recibe el CASEC de la SEC.">Cert. ICOMEM</th>
+            <th class="center">Acciones</th>
           </tr>
         </thead>
         <tbody>
@@ -303,9 +305,22 @@
                   </form>
                 @else <span class="muted">—</span> @endif
               </td>
+              <td class="center col-acc" style="white-space:nowrap;">
+                <button type="button" class="btn-acc" title="Editar inscrito"
+                        onclick="editarInscrito(this)"
+                        data-email="{{ $a['email'] }}"
+                        data-doc="{{ $a['dni'] === '—' ? '' : $a['dni'] }}"
+                        data-nombre="{{ $a['nombre'] === '—' ? '' : $a['nombre'] }}">✏️</button>
+                <form method="POST" action="{{ route('admin.registrantes.eliminar') }}" style="display:inline"
+                      onsubmit="return confirm(@js($a['registrado'] ? '¿ELIMINAR la cuenta de '.$a['email'].' y su progreso? No se puede deshacer.' : '¿Quitar a '.$a['email'].' de la lista de inscritos?'))">
+                  @csrf
+                  <input type="hidden" name="email" value="{{ $a['email'] }}">
+                  <button type="submit" class="btn-acc btn-acc-del" title="Eliminar inscrito">🗑</button>
+                </form>
+              </td>
             </tr>
           @empty
-            <tr><td colspan="16" class="center muted" style="padding:26px;">
+            <tr><td colspan="17" class="center muted" style="padding:26px;">
               @if ($q !== '') Sin resultados para “{{ $q }}”. @else No hay inscritos en esta lista. @endif
             </td></tr>
           @endforelse
@@ -325,5 +340,77 @@
     @endif
 
   </div>
+
+  {{-- Modal añadir / editar inscrito --}}
+  <div id="insc-modal" class="insc-modal" aria-hidden="true">
+    <div class="insc-modal-box">
+      <div class="insc-modal-title" id="insc-modal-title">Añadir inscrito</div>
+      <form id="insc-form" method="POST" action="{{ route('admin.registrantes.agregar') }}">
+        @csrf
+        <input type="hidden" name="email_original" id="f-email-original" value="">
+        <label class="insc-lbl">Correo <span style="color:#fca5a5">*</span>
+          <input type="email" name="correo" id="f-correo" required placeholder="correo@dominio.com">
+        </label>
+        <label class="insc-lbl">Documento <span class="muted">(opcional)</span>
+          <input type="text" name="documento" id="f-doc" placeholder="Si lo dejas vacío, basta el correo">
+        </label>
+        <label class="insc-lbl">Nombre <span class="muted">(opcional)</span>
+          <input type="text" name="nombre" id="f-nombre" placeholder="Nombre y apellidos">
+        </label>
+        <div class="insc-modal-actions">
+          <button type="button" class="btn btn-ghost" onclick="cerrarInscModal()">Cancelar</button>
+          <button type="submit" class="btn btn-cyan">Guardar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <style>
+    .btn-acc { background:transparent; border:1px solid rgba(255,255,255,.14); border-radius:7px; cursor:pointer; font-size:14px; padding:3px 7px; line-height:1; }
+    .btn-acc:hover { background:rgba(255,255,255,.08); }
+    .btn-acc-del:hover { background:rgba(220,38,38,.18); border-color:rgba(220,38,38,.5); }
+    .insc-modal { position:fixed; inset:0; background:rgba(0,0,0,.55); display:none; align-items:center; justify-content:center; z-index:50; }
+    .insc-modal.open { display:flex; }
+    .insc-modal-box { background:#121a22; border:1px solid rgba(255,255,255,.12); border-radius:14px; padding:22px; width:min(420px,92vw); box-shadow:0 20px 60px rgba(0,0,0,.5); }
+    .insc-modal-title { font-weight:700; font-size:17px; margin-bottom:14px; }
+    .insc-lbl { display:block; font-size:13px; color:#9aa4b2; margin-bottom:12px; }
+    .insc-lbl input { display:block; width:100%; margin-top:5px; padding:9px 11px; border-radius:9px; border:1px solid rgba(255,255,255,.14); background:#0d141b; color:#e5edf5; font-size:14px; box-sizing:border-box; }
+    .insc-modal-actions { display:flex; justify-content:flex-end; gap:10px; margin-top:6px; }
+  </style>
+
+  <script>
+    var inscModal = document.getElementById('insc-modal');
+    var inscForm  = document.getElementById('insc-form');
+    var AGREGAR_URL = @js(route('admin.registrantes.agregar'));
+    var EDITAR_URL  = @js(route('admin.registrantes.editar'));
+
+    function abrirInscModal() { inscModal.classList.add('open'); inscModal.setAttribute('aria-hidden','false'); }
+    function cerrarInscModal() { inscModal.classList.remove('open'); inscModal.setAttribute('aria-hidden','true'); }
+
+    function agregarInscrito() {
+      document.getElementById('insc-modal-title').textContent = 'Añadir inscrito';
+      inscForm.action = AGREGAR_URL;
+      document.getElementById('f-email-original').value = '';
+      document.getElementById('f-correo').value = '';
+      document.getElementById('f-doc').value = '';
+      document.getElementById('f-nombre').value = '';
+      abrirInscModal();
+      document.getElementById('f-correo').focus();
+    }
+
+    function editarInscrito(btn) {
+      document.getElementById('insc-modal-title').textContent = 'Editar inscrito';
+      inscForm.action = EDITAR_URL;
+      var email = btn.getAttribute('data-email') || '';
+      document.getElementById('f-email-original').value = email;
+      document.getElementById('f-correo').value = email;
+      document.getElementById('f-doc').value = btn.getAttribute('data-doc') || '';
+      document.getElementById('f-nombre').value = btn.getAttribute('data-nombre') || '';
+      abrirInscModal();
+    }
+
+    inscModal.addEventListener('click', function (e) { if (e.target === inscModal) cerrarInscModal(); });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') cerrarInscModal(); });
+  </script>
 </body>
 </html>
